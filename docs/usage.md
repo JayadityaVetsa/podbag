@@ -1616,6 +1616,10 @@ podbag tui --engine unix:///run/kiri/docker.sock
   - Select two kubeconfig contexts and an existing destination namespace.
   - Kubernetes gives new UIDs, service addresses and node ports.
   - Migrate PVCs before the workloads that use them.
+  - A PVC with a named StorageClass requires that class in the destination.
+  - If a created claim is still unbound at verification, Podbag reports its
+    phase and leaves the claim in place. Check its Kubernetes events for
+    provisioning or for a workload that needs to be scheduled first.
   - OpenShift Routes are not copied. A Route's host belongs to its cluster.
   - The destination needs the referenced images, credentials and configuration.
   - A bound claim needs compatible storage and permission to create temporary Pods and

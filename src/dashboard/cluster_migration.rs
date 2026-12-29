@@ -56,6 +56,29 @@ impl Scope<'_> {
         let out = self.json(&["create", "-f", "-", "-o", "json"], data)?;
         serde_json::from_slice(&out).map_err(|e| e.to_string())
     }
+    fn check_storage_class(&self, class: &str) -> Result<(), String> {
+        let out = self
+            .command()?
+            .args([
+                "get",
+                "storageclass",
+                class,
+                "--ignore-not-found",
+                "--request-timeout=30s",
+                "-o",
+                "name",
+            ])
+            .output()
+            .map_err(ioerr)?;
+        let name = checked(out)?;
+        if name.iter().all(u8::is_ascii_whitespace) {
+            return Err(format!(
+                "StorageClass {class} does not exist in destination context {}",
+                self.context
+            ));
+        }
+        Ok(())
+    }
     fn delete_owned(&self, kind: &str, object: &Value) -> Result<(), String> {
         let name = required(object.pointer("/metadata/name"), "name")?;
         let uid = required(object.pointer("/metadata/uid"), "UID")?;
@@ -339,6 +362,14 @@ pub fn migrate(
     {
         return Err("Only pending or bound volume claims can be migrated".into());
     }
+    if kind == "claims" {
+        if let Some(class) = manifest["spec"]["storageClassName"]
+            .as_str()
+            .filter(|class| !class.is_empty())
+        {
+            dst.check_storage_class(class)?;
+        }
+    }
     if bound {
         let pods = src.get(&["get", "pods"])?;
         for p in pods["items"]
@@ -414,6 +445,12 @@ pub fn migrate(
         != required(created.pointer("/metadata/uid"), "created UID")?
     {
         return Err("Destination object changed during verification".into());
+    }
+    if kind == "claims" && observed["status"]["phase"] != "Bound" {
+        let phase = observed["status"]["phase"].as_str().unwrap_or("unknown");
+        return Err(format!(
+            "Destination PVC {name} was created but is not bound (phase: {phase}). Check its Kubernetes events for provisioning or a waiting consumer"
+        ));
     }
     Ok(())
 }

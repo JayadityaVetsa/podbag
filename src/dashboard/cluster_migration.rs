@@ -1,5 +1,5 @@
 //! Re-create resources through the destination API. Bound filesystem claims also transfer their files.
-use super::kubernetes::kubectl_command;
+use super::kubernetes::{kubectl_command, message};
 use crate::client::migration::file_manifest;
 use serde_json::{Value, json};
 use std::fs::File;
@@ -20,14 +20,17 @@ impl Scope<'_> {
             .arg(format!("--namespace={}", self.namespace));
         Ok(cmd)
     }
-    fn get(&self, args: &[&str]) -> Result<Value, String> {
+    fn read_json(&self, args: &[&str]) -> Result<Vec<u8>, String> {
         let out = self
             .command()?
             .args(args)
             .args(["--request-timeout=30s", "-o", "json"])
             .output()
             .map_err(ioerr)?;
-        serde_json::from_slice(&checked(out)?).map_err(|e| e.to_string())
+        checked(out)
+    }
+    fn get(&self, args: &[&str]) -> Result<Value, String> {
+        serde_json::from_slice(&self.read_json(args)?).map_err(|e| e.to_string())
     }
     fn json(&self, args: &[&str], data: &Value) -> Result<Vec<u8>, String> {
         let mut child = self
@@ -87,7 +90,7 @@ fn checked(out: Output) -> Result<Vec<u8>, String> {
         Err(format!(
             "kubectl {}: {}",
             out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
+            message(&String::from_utf8_lossy(&out.stderr))
         ))
     }
 }
@@ -369,9 +372,11 @@ pub fn migrate(
     };
     for vol in template["volumes"].as_array().into_iter().flatten() {
         if let Some(claim) = vol["persistentVolumeClaim"]["claimName"].as_str() {
-            let dependency = dst
-                .get(&["get", "pvc", claim])
-                .map_err(|e| format!("Migrate destination PVC {claim} first: {e}"))?;
+            let response = dst.read_json(&["get", "pvc", claim, "--ignore-not-found"])?;
+            if response.iter().all(u8::is_ascii_whitespace) {
+                return Err(format!("Migrate destination PVC {claim} first"));
+            }
+            let dependency: Value = serde_json::from_slice(&response).map_err(|e| e.to_string())?;
             if dependency["metadata"]["annotations"][COPY_STATE].as_str() == Some("copying") {
                 return Err(format!(
                     "Data migration is incomplete for destination PVC {claim}"

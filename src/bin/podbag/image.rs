@@ -1,5 +1,7 @@
 //! `pull`, `images`, `load`, `save`, `rmi` and `system`.
 
+#[cfg(unix)]
+use crate::args::HistoryFormat;
 use crate::args::{ConfigCmd, SystemCmd};
 use podbag::config::{self, ImageCompression};
 use podbag::image::human_size;
@@ -7,8 +9,12 @@ use podbag::{Error, ErrorKind, Image};
 
 /// Print an error the CLI way and return its exit code.
 pub fn report(e: &Error) -> i32 {
-    eprintln!("podbag: {e}");
-    e.exit_code()
+    use std::io::Write;
+    match writeln!(std::io::stderr().lock(), "podbag: {e}") {
+        Ok(()) => e.exit_code(),
+        // A second diagnostic cannot be delivered on the same stream.
+        Err(_) => 125,
+    }
 }
 
 pub fn load(input: Option<&std::path::Path>, quiet: bool) -> i32 {
@@ -57,10 +63,37 @@ pub fn import(source: &str, options: podbag::image::ImportOptions) -> i32 {
     }
 }
 
+/// Write the history as JSON on stdout. A closed pipe passes the way it does
+/// for the tables; any other write failure is reported like one.
+#[cfg(any(unix, test))]
+fn print_json<W: std::io::Write>(
+    out: &mut W,
+    history: &[podbag::image::HistoryItem],
+) -> podbag::Result<()> {
+    let write = |out: &mut W| -> serde_json::Result<()> {
+        serde_json::to_writer(&mut *out, history)?;
+        out.write_all(b"\n").map_err(serde_json::Error::io)
+    };
+    match write(out) {
+        Ok(()) => Ok(()),
+        Err(err) if err.io_error_kind() == Some(std::io::ErrorKind::BrokenPipe) => Ok(()),
+        Err(err) => Err(Error::new(
+            ErrorKind::Runtime,
+            "cannot write the image history",
+            err.to_string(),
+            "check stdout",
+        )),
+    }
+}
+
 #[cfg(unix)]
-pub fn history(name: &str, no_trunc: bool) -> i32 {
+pub fn history(name: &str, no_trunc: bool, format: HistoryFormat) -> i32 {
     match Image::history(name) {
         Ok(history) => {
+            if format == HistoryFormat::Json {
+                return print_json(&mut std::io::stdout().lock(), &history)
+                    .map_or_else(|e| report(&e), |()| 0);
+            }
             let rows = history
                 .into_iter()
                 .map(|row| {
@@ -426,4 +459,84 @@ fn short_digest(d: &str) -> String {
 /// The image tables: cells separated by two spaces.
 pub fn print_table<const N: usize>(header: &[&str; N], rows: &[[String; N]]) -> podbag::Result<()> {
     crate::table::print_table(header, rows, "  ")
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use podbag::image::HistoryItem;
+
+    fn row(id: &str, created_by: &str, size: u64) -> HistoryItem {
+        HistoryItem {
+            id: id.to_string(),
+            created: 0,
+            created_by: created_by.to_string(),
+            tags: vec!["local/long:1".to_string()],
+            size,
+            comment: "layer".to_string(),
+        }
+    }
+
+    /// The JSON document `print_json` writes, parsed back.
+    fn json(rows: &[HistoryItem]) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let mut out = Vec::new();
+        print_json(&mut out, rows)?;
+        assert!(out.ends_with(b"\n"));
+        Ok(serde_json::from_slice(&out)?)
+    }
+
+    /// A writer that always fails the way the given kind says.
+    struct Failing(std::io::ErrorKind);
+
+    impl std::io::Write for Failing {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from(self.0))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn print_json_keeps_the_store_order() -> Result<(), Box<dyn std::error::Error>> {
+        let rows = vec![
+            row("sha256:newest", "RUN make", 20),
+            row("sha256:oldest", "ADD . /app", 10),
+        ];
+        let parsed = json(&rows)?;
+        assert_eq!(
+            parsed.as_array().ok_or("expected a history array")?.len(),
+            2
+        );
+        assert_eq!(parsed[0]["Id"], "sha256:newest");
+        assert_eq!(parsed[1]["Id"], "sha256:oldest");
+        Ok(())
+    }
+
+    #[test]
+    fn print_json_leaves_long_commands_and_sizes_alone() -> Result<(), Box<dyn std::error::Error>> {
+        let long = "RUN apt-get update && apt-get install -y --no-install-recommends \
+                    build-essential curl git ca-certificates python3 python3-pip";
+        assert!(long.chars().count() > 45);
+        let rows = vec![row("sha256:abcdef0123456789", long, 123_456_789)];
+        let parsed = json(&rows)?;
+        assert_eq!(parsed[0]["CreatedBy"], long);
+        assert_eq!(parsed[0]["Size"], 123_456_789);
+        assert_eq!(parsed[0]["Id"], "sha256:abcdef0123456789");
+        Ok(())
+    }
+
+    #[test]
+    fn print_json_reports_a_failed_write_but_allows_a_closed_pipe() {
+        let rows = [row("sha256:one", "RUN make", 10)];
+        let mut full = Failing(std::io::ErrorKind::Other);
+        let err = print_json(&mut full, &rows).expect_err("a failed write is an error");
+        assert!(
+            err.to_string().contains("cannot write the image history"),
+            "{err}"
+        );
+        let mut closed = Failing(std::io::ErrorKind::BrokenPipe);
+        assert!(print_json(&mut closed, &rows).is_ok());
+    }
 }

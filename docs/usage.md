@@ -1757,11 +1757,14 @@ printf '%s\n' \
 ```sh
 podbag lab list                        # refresh, then list the modules
 podbag lab start container-network     # open the practice shell
+podbag lab start container-network --lang ko   # the lesson in Korean
 podbag lab start container-network --tui   # do it in podbag tui
 podbag lab install my-module.podbag    # a local module file
 podbag lab remove container-network
 ```
 
+- `--lang` selects the lesson language. If you omit it, Podbag uses `LANG`.
+  If the module has no translation for the selected language, it uses English.
 - The TUI track (`--tui`, course modules only) opens `podbag tui` on the practice engine.
   `:` opens the training shell for CLI steps. `q` ends the session.
 

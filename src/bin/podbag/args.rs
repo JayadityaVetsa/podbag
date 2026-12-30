@@ -502,6 +502,8 @@ pub enum LabCmd {
     /// Open a shell in a new temporary practice store
     Start {
         module: Option<String>,
+        /// Select the lesson language (for example, ko). Defaults to LANG.
+        /// Lessons without a matching translation use English.
         #[arg(long)]
         lang: Option<String>,
         #[arg(long, hide = true)]

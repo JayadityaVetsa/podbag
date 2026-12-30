@@ -65,13 +65,7 @@ pub struct RunSpec {
 pub const RESTART_POLICIES: [&str; 4] = ["no", "on-failure", "always", "unless-stopped"];
 
 fn is_host_path(s: &str) -> bool {
-    let b = s.as_bytes();
-    s.starts_with('/')
-        || s.starts_with("\\\\")
-        || (b.len() >= 3
-            && b[0].is_ascii_alphabetic()
-            && b[1] == b':'
-            && matches!(b[2], b'\\' | b'/'))
+    s.starts_with('/') || s.starts_with("\\\\") || crate::wsl::is_drive_path(s)
 }
 
 /// A name as Docker allows it: a letter or digit, then letters, digits, `_`, `.` or `-`.

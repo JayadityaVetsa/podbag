@@ -276,6 +276,20 @@ pub fn registry_host(reference: &str) -> String {
     }
 }
 
+/// Report an invalid explicit port. An unbracketed IPv6 address has no port.
+pub fn host_port_error(host: &str) -> Option<String> {
+    let host = normalize(host);
+    let (_, port) = host.rsplit_once(':')?;
+    if (host.starts_with('[') && host.ends_with(']')) || host.parse::<std::net::Ipv6Addr>().is_ok()
+    {
+        return None;
+    }
+    if port.bytes().all(|b| b.is_ascii_digit()) && matches!(port.parse::<u16>(), Ok(1..)) {
+        return None;
+    }
+    Some("Enter a registry port in the range 1-65535".into())
+}
+
 /// The docker CLI's config folder for this user (`DOCKER_CONFIG`, else `~/.docker`).
 pub fn config_dir() -> Option<PathBuf> {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
@@ -664,6 +678,38 @@ mod tests {
             Location::of("r.example.com/x"),
             Location::Custom("r.example.com".into())
         );
+    }
+
+    #[test]
+    fn ports_are_in_range_and_ipv6_without_a_port_stays_valid() {
+        for host in [
+            "registry.example.com",
+            "registry.example.com:1",
+            "localhost:65535",
+            "https://registry.example.com:5000/v2/",
+            "[::1]:5000",
+            "[::1]",
+            "2001:db8::0",
+            "2001:db8::1234",
+        ] {
+            assert_eq!(host_port_error(host), None, "{host}");
+        }
+        for host in [
+            "registry.example.com:65536",
+            "registry.example.com:0",
+            "[::1]:65536",
+            "https://registry.example.com:99999/",
+            "registry.example.com:65536#stable",
+            "localhost:12345678912345678912345",
+            "registry.example.com:abc",
+            "registry.example.com:65536]",
+            "localhost:",
+        ] {
+            assert!(
+                host_port_error(host).is_some_and(|e| e.contains("1-65535")),
+                "{host}"
+            );
+        }
     }
 
     #[test]

@@ -395,6 +395,42 @@ fn the_pull_location_list_scrolls_with_the_mouse_wheel() {
 }
 
 #[test]
+fn invalid_ports_do_not_open_the_registry_login_or_replace_the_host() -> Result<(), &'static str> {
+    let mut h = window();
+    h.click_id(shell::nav_id(Page::Images));
+    h.view_mut().app.open_pull();
+    let panel = h.view_mut().app.pull.as_mut().ok_or("missing pull panel")?;
+    login::start(panel, "custom");
+    h.repaint();
+    assert_eq!(h.focused(), Some(pull::HOST));
+    let saved = app(&h).pull_hosts.clone();
+    type_text(&mut h, "registry.example.com:65536");
+    assert!(h.hitbox(pull::HOST_SAVE).is_none(), "Save is disabled");
+    h.press_key(KeyPress::named(NamedKey::Enter));
+    assert_eq!(
+        app(&h).pull.as_ref().ok_or("missing host form")?.step,
+        pull::Step::Host
+    );
+    assert_eq!(app(&h).pull_hosts, saved);
+    assert!(h.shows("1-65535"));
+    h.click_id(pull::HOST);
+    select_all(&mut h);
+    type_text(&mut h, "registry.example.com:65535");
+    h.click_id(pull::HOST_SAVE);
+    assert_eq!(
+        app(&h).pull.as_ref().ok_or("missing login form")?.step,
+        pull::Step::Login
+    );
+    assert!(
+        app(&h)
+            .pull_hosts
+            .iter()
+            .any(|(id, host)| id == "custom" && host == "registry.example.com:65535")
+    );
+    Ok(())
+}
+
+#[test]
 fn a_registry_login_shows_its_error_then_logs_in() {
     let mut h = window();
     h.click_id(shell::nav_id(Page::Images));

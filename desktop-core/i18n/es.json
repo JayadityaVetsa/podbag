@@ -793,6 +793,7 @@
   "pull.loggingIn": "Iniciando sesión…",
   "pull.loggedIn": "Sesión iniciada en {name}",
   "pull.host": "Dirección del registro de {name}",
+  "pull.invalidPort": "Introduce un puerto de registro en el rango 1-65535.",
   "pull.searchPlaceholder": "Busca en Docker Hub o pega una referencia de imagen",
   "pull.refPlaceholder": "Nombre de imagen en {name}, por ejemplo team/app:1.0",
   "pull.hint": "Escribe para buscar en Docker Hub. O pega una referencia completa para descargar justo esa.",

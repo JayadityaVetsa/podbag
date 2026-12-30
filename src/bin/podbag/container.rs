@@ -2,6 +2,7 @@
 
 use crate::args::{ExecArgs, parse_env, parse_signal};
 use crate::image::report;
+pub(crate) use podbag::client::time::human_duration;
 use podbag::{
     ContainerHandle, ContainerInfo, Error, ErrorKind, ExecOptions, Image, LogLine, Status, Stream,
 };
@@ -18,23 +19,7 @@ pub fn ps(all: bool, quiet: bool) -> i32 {
         return 0;
     }
     let now = podbag::state::now();
-    let rows: Vec<[String; 7]> = list
-        .iter()
-        .map(|c| {
-            [
-                c.id[..12].to_string(),
-                short_image(&c.image),
-                command(&c.command),
-                format!(
-                    "{} ago",
-                    human_duration(now.saturating_sub(c.state.created))
-                ),
-                status(c, now),
-                ports(c),
-                c.name.clone(),
-            ]
-        })
-        .collect();
+    let rows: Vec<[String; 7]> = list.iter().map(|c| row(c, now)).collect();
     print_table(
         &[
             "CONTAINER ID",
@@ -333,6 +318,22 @@ fn ports(c: &ContainerInfo) -> String {
         .join(", ")
 }
 
+/// One ps table row: id, image, command, created age, status, ports, name.
+fn row(c: &ContainerInfo, now: u64) -> [String; 7] {
+    [
+        c.id[..12].to_string(),
+        short_image(&c.image),
+        command(&c.command),
+        format!(
+            "{} ago",
+            human_duration(now.saturating_sub(c.state.created))
+        ),
+        status(c, now),
+        ports(c),
+        c.name.clone(),
+    ]
+}
+
 fn status(c: &ContainerInfo, now: u64) -> String {
     match c.state.status {
         Status::Created => "Created".to_string(),
@@ -356,20 +357,6 @@ fn status(c: &ContainerInfo, now: u64) -> String {
     }
 }
 
-/// Docker's wording for a duration in seconds.
-pub(crate) fn human_duration(secs: u64) -> String {
-    match secs {
-        0 => "Less than a second".to_string(),
-        1 => "1 second".to_string(),
-        2..60 => format!("{secs} seconds"),
-        60..120 => "About a minute".to_string(),
-        120..3600 => format!("{} minutes", secs / 60),
-        3600..7200 => "About an hour".to_string(),
-        7200..172_800 => format!("{} hours", secs / 3600),
-        _ => format!("{} days", secs / 86_400),
-    }
-}
-
 /// The container tables: cells separated by three spaces.
 pub(crate) fn print_table<const N: usize>(
     header: &[&str; N],
@@ -380,7 +367,8 @@ pub(crate) fn print_table<const N: usize>(
 
 #[cfg(test)]
 mod tests {
-    use super::command;
+    use super::*;
+    use podbag::state::State;
 
     #[test]
     fn command_preview_keeps_multiline_arguments_on_one_row() {
@@ -401,6 +389,56 @@ mod tests {
         let args = vec!["echo".to_string(), "1234567890\nabcdef".to_string()];
         assert_eq!(command(&args), r#""echo 1234567890\nabc…""#);
         assert_eq!(args[1], "1234567890\nabcdef");
+    }
+
+    fn state(status: Status, created: u64, started: Option<u64>) -> State {
+        State {
+            status,
+            pid: None,
+            pid_start: None,
+            shim_pid: None,
+            exit_code: None,
+            created,
+            started,
+            finished: None,
+            cgroup: None,
+            oom: None,
+            ip: None,
+            network_inode: None,
+            ports: vec![],
+            paused: false,
+        }
+    }
+
+    fn info(state: State) -> ContainerInfo {
+        ContainerInfo {
+            id: "0123456789abcdef".to_string(),
+            name: "c".to_string(),
+            image: "docker.io/library/alpine".to_string(),
+            command: vec!["sh".to_string()],
+            state,
+            mounts: vec![],
+            restart_count: 0,
+            health: None,
+        }
+    }
+
+    #[test]
+    fn ps_row_uses_shared_duration_at_90_minutes() {
+        // 90 minutes: the shared formatter reports "2 hours".
+        let now = 10_000_000;
+        let mut c = info(state(Status::Created, now - 90 * 60, None));
+        c.command = vec!["echo".into(), "a\nb".into()];
+        assert_eq!(row(&c, now)[2], r#""echo a\nb""#);
+        assert_eq!(row(&c, now)[3], "2 hours ago");
+        assert_eq!(row(&c, now)[4], "Created");
+    }
+
+    #[test]
+    fn status_of_running_90_minutes_uses_shared_duration() {
+        let now = 10_000_000;
+        let c = info(state(Status::Running, now, Some(now - 90 * 60)));
+        assert_eq!(row(&c, now)[4], "Up 2 hours");
     }
 }
 

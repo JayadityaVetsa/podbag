@@ -40,7 +40,7 @@ fn try_login(
     password: Option<String>,
     password_stdin: bool,
 ) -> Result<(), Error> {
-    let registry = auth::registry_of(server.unwrap_or("docker.io"));
+    let registry = auth::checked_registry(server.unwrap_or("docker.io"))?;
     let creds = credentials()?;
     if password.is_some() && password_stdin {
         return Err(input_error(
@@ -202,7 +202,10 @@ impl NoEcho {
 }
 
 pub fn logout(server: Option<&str>) -> i32 {
-    let registry = auth::registry_of(server.unwrap_or("docker.io"));
+    let registry = match auth::checked_registry(server.unwrap_or("docker.io")) {
+        Ok(host) => host,
+        Err(e) => return report(&e),
+    };
     let key = auth::key_of(&registry);
     match credentials().and_then(|c| c.erase(&registry)) {
         Ok(true) => {

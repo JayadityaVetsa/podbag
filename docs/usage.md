@@ -157,8 +157,6 @@ sudo podbag checkpoint ls                    # the checkpoints and their sizes
 podbag rename web front                      # a new name, also while it runs
 podbag update -m 1g --restart always front   # new limits, at once and for later starts
 podbag stop web && podbag rm web
-podbag pull alpine | podbag images | podbag rmi alpine
-podbag images -q                             # only the full digests, one per image
 podbag save -o app.tar myapp:1 && podbag load -i app.tar   # image archives
 podbag login ghcr.io                         # log in to a registry (shared with docker login)
 podbag tag myapp:1 ghcr.io/me/myapp:1 && podbag push ghcr.io/me/myapp:1
@@ -168,7 +166,6 @@ podbag commit web web-snapshot:1             # a container's changes as an image
 podbag diff web                              # the files a container changed
 podbag export -o web.tar web                 # all its files as a tar
 podbag run --rm --privileged alpine mount -t tmpfs none /mnt
-podbag system df | podbag system prune -f
 podbag system verify                         # check every stored file (exit code 1 if one is damaged)
 podbag system compression idle               # turn on image compression (see Compression)
 podbag system compress                       # compress images idle for 7 days (default; see Compression)
@@ -193,6 +190,40 @@ reads UTF-8 `KEY=VALUE` lines, skipping blank lines and lines that start with
 `#`. The value keeps its spaces and any additional `=` characters. When you
 pass more than one file, the last value for each key wins. An explicit
 `--env` value takes precedence over any file value.
+
+### Images and disk usage
+
+Pull an image.
+
+```sh
+podbag pull alpine
+```
+
+List local images. Use `podbag images -q` to print only the full digests, one per image.
+
+```sh
+podbag images
+```
+
+Report disk usage.
+
+```sh
+podbag system df
+```
+
+#### Optional cleanup
+
+Remove the local Alpine image.
+
+```sh
+podbag rmi alpine
+```
+
+Delete every local image that no container uses.
+
+```sh
+podbag system prune -f
+```
 
 ## Coding task sandboxes
 
